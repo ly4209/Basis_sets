@@ -5,7 +5,7 @@
 #include<cstdio>
 #include<iomanip>
 #include<sys/timeb.h>
-#include<sys/time.h>
+#include<time.h>
 #include<cstdlib>
 #include"determinant.h"
 #include"wavefunc.h"
@@ -24,8 +24,8 @@
 #include"readfile.h"
 #include"setmconf.h"
 #include"permutation.h"
-#include"dipole.h"
 #include"symmetry.h"
+
 
 using namespace std;
 
@@ -33,37 +33,30 @@ int frame=0,n_frame=1,timelength,trajectory;
 int multi=0;
 int multiV;
 int nbasis, nels,nvels,tnels,counter,N,n_alpha,n_beta,facalpha,facbeta;
-int seed,mode,seedflag;
+int seed=-4,mode,seedflag;
 int **permalpha,**permbeta,*valence;
-int fa,fb,fV;
+int fa,fb;
 string molecule;
 char fc;
-double **c,**xi,*p,**cbeta,*distalpha,*distbeta;
-double chargex,chargey,chargez;
+char Vswap; //for multi_DVMS
+double **c,**xi,*p,**cbeta,**distalpha,**distbeta;
 double maxwavefunction;
 struct basis_function *basis;
+struct basis_info **para;
 struct centre *nucleus;
 struct evector *configmax,*configequil,*config1,*configextra;
 struct evector **average,***coor,***multi_average;
 int nconf,**civeca,**civecb;
 double *ci;
-//ssp para
-int M;
+int M;                //caberrian test
 bool *exclude;
 double **dismatrix;
-//for symmetry only
 int comb; 
 struct connect *symm;
-//for wfn vibration
-double theta;
+int al;
 
 int main()
 {
-  cout<<"please input seed(negative): "; cin>>seed;
-  seedflag=seed;
-        struct timeval start;
-        struct timeval end;
-        unsigned long timer;
 	int i,j,iter,n,k;
 	double fret;
 	struct evector swap;
@@ -71,14 +64,13 @@ int main()
 	ofstream fout;
 	//double *averagedistance;
 	//averagedistance=new double[timelength];
-  fout.open("parameter.dat");
-	cout<<"Please input the timelength(1~2000), 0-default: "; cin>>timelength; 
+
+        cout<<"Please input the negative seed: "; cin>>seed;
+	cout<<"Please input the timelength(1~2000), 0-default: "; cin>>timelength;
 	if(timelength==0) timelength=1500;
 	cout<<"Please input the trajectory amount(1~1000), 0-default: "; cin>>trajectory;
 	if(trajectory==0) trajectory=500;
 	cout<<"The simulation will run at "<<timelength<<"*"<<trajectory<<" scale."<<endl;
-  fout<<timelength<<"*"<<trajectory<<endl;
-  fout.close();
 	cout<<"Please input the amount of atoms: "; cin>>N;
 	cout<<"Please input the multipilicity: "; cin>>multi;
 	cout<<"Please choose the calculation type, 1-RHF; 2-MCSCF; 3-UHF: "; cin>>mode;
@@ -87,12 +79,18 @@ int main()
 				  case 3: read_gamess(); break;}
 	setbasis();
 	setspin();
-        charge(chargex,chargey,chargez);
 	cout<<"Active multi-configurational? (y/n)"; cin>>act;
 	multiconf(act);
-  cout<<"Please input the amount of Voronoi(1-n): "; cin>>multiV;
-  fout.open("parameter.dat",ios::app);  
-  fout<<"Number of Voronoi: "<<multiV<<endl;    
+        cout<<"PLease input the amount of Voronoi(1-n): "; cin>>multiV;
+        if(multiV>1) 	
+        {
+        cout<<"Multi_DVMS start from: 1. One Starter; 2. Multi Starters:"; cin>>al;
+        cout<<"Need super swap? (y/n)"; cin>>Vswap;
+        }
+        struct timeb start;
+        ftime(&start);
+        //timestart=localtime(&start);
+        
 
 	tnels=3*nels;
 	configequil=new evector[nels];
@@ -139,17 +137,14 @@ int main()
 	for(i=0;i<tnels;i++) {cout<<setw(16)<<p[i]<<" ";if((i+1)%3==0)cout<<endl;}
     //for(i=0;i<nels;i++)
 	//{shift(config2[i],config1[i]);shift(configextra[i],config1[i]);}
-  cout<<"Input 'y' to activate searching maximum, input 'n' to skip:";
+    cout<<"Input 'y' to activate searching maximum, input 'n' to skip:";
 	cin>>act;
-	cout<<"Freeze electrons? (y/n) :"; cin>>fc;
+	cout<<"Freeze core? (y/n) :"; cin>>fc; 
   int freeze;
   if(fc=='y')
   {cout<<"please input the number of frozen electrons(alpha=beta), default(0) is core electrons: ";
   cin>>freeze; 
   }
-  cout<<"Please input the amount of unmoved electrons (one spin) in Voronoi (the electrons generating the Voronoi but position fixed. For only freezing core electrons: input 0 if you input y before; input the number of core electrons if you input n before ): ";
-  cin>>fV;
-  /*cout<<"Please input the angle degree for wfn vibration research (0-360), 0=ground wfn, 90=multi-configurational wfn ( tips: if you're using one-configurational wfn, set it as 0; if you're using multi-configurational wfn, set it as 90;): "; cin>>theta;*/
 	if(act=='y') powell(p,xi,tnels,0.0000001,iter,fret,wavefunc);
 	for(i=0;i<nels;i++)
 	{
@@ -165,39 +160,44 @@ int main()
 	ca=0;cb=0;
 	valence=new int[nels];
 	setvalence(configmax,nucleus,ca,cb,act);   // find valence ele and move core to the end of each spin
- if(doofus(configmax)<0.0)                       // make sure the wavefuntion is positive
+        if(doofus(configmax)<0.0)                       // make sure the wavefuntion is positive
 	{
-                cout<<"Warning: maximum wavefunction is negative, force it to positive? ";
-                char act2; cin>>act2;
-                if(act2=='y')
-		{ if(n_alpha>=n_beta) swap2electrons(configmax[0],configmax[1]);
-		  else swap2electrons(configmax[n_alpha],configmax[n_alpha+1]);
-                }
+		if(n_alpha>=n_beta) swap2electrons(configmax[0],configmax[1]);
+		else swap2electrons(configmax[n_alpha],configmax[n_alpha+1]);
 	}
-  if(nels>4) for(i=0;i<nels;i++) configmax[i].label=i;
-  else { ca=0; cb=0; setvalence(configmax,nucleus,ca,cb,act);}
-  
+        if(nels>4) for(i=0;i<nels;i++) configmax[i].label=i;
+        else setvalence(configmax,nucleus,ca,cb,act);
+
 	maxoutput(configmax,molecule);
 	cout<<endl<<"Maxima: "<<doofus(configmax)<<endl;
 	cout<<"Iterations: "<<iter<<endl;
 	cout<<"Maximum coordinates:"<<endl;
 	for(i=0;i<nels;i++) cout<<configmax[i].x<<"   "<<configmax[i].y<<"   "<<configmax[i].z<<endl;
 	//gradient(configmax);
-  int sym;   // switch of symmetry 0:off 1:on
-	cout<<"Turn on symmetry? (1:on; 0:off) "; cin>>sym;
-	if(sym==1) readsymmetry(comb);
 	double gap;
-  cout<<"Please input the sizegap: "; cin>>gap;
-  fout<<freeze<<" "<<theta<<" "<<sym<<endl;
-  fout<<gap;
-  fout.close();
+        cout<<"Please input the sizegap: "; cin>>gap;
+        int sym;
+        cout<<"Turn on symmetry? (1:on; 0:off) "; cin>>sym;
+	if(sym==1) readsymmetry(comb);
 
-
-  facalpha=1;facbeta=1;      
+        facalpha=1;facbeta=1;      
 	if(fc=='y')                     // freeze core electrons in DVMS
 	{ if(freeze>ca) {ca=freeze; cb=freeze; }
-          fa=n_alpha-ca; fb=n_beta-cb; }
+      fa=n_alpha-ca; fb=n_beta-cb; }
 	else { fa=n_alpha;fb=n_beta; }
+
+	for(i=1;i<=fa;i++) facalpha*=i;
+	for(i=1;i<=fb;i++)  facbeta*=i;
+	facalpha=facalpha/2; facbeta=facbeta/2;
+	distalpha=new double*[multiV]; distbeta=new double*[multiV];
+	for(i=0;i<multiV;i++)
+	{ distalpha[i]=new double[facalpha]; distbeta[i]=new double[facbeta]; }
+	permalpha=new int*[facalpha]; permbeta=new int*[facbeta];
+	for(i=0;i<facalpha;i++) permalpha[i]=new int[fa];
+	for(i=0;i<facbeta;i++) permbeta[i]=new int[fb];
+	cout<<"Voronoi sites generating..."<<endl;
+	if(nels>4) genV(configmax,permalpha,permbeta);
+	cout<<"Voronoi sites generated"<<endl<<"DVMS processing..."<<endl;
 
         gettimeofday(&start,NULL);
 	if(multiV==1)
@@ -237,16 +237,6 @@ int main()
 		delete []coor; coor=NULL;
 		delete []average; average=NULL;
 		}
-	}
-	else
-	{
-		multi_generator();
-		multi_dvms(configmax,gap,sym);
-		multi_povray(molecule,coor,multi_average,timelength,trajectory,nels,multiV);
-                multi_tra(molecule,multi_average,timelength,0,nels);
-		multi_lastaverage(molecule,multi_average,timelength,0,nels);
-		multi_wfn(multi_average);
-		multi_releaser();
 	}
         gettimeofday(&end,NULL);
         timer=1000000*(end.tv_sec-start.tv_sec)+end.tv_usec-start.tv_usec;
