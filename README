@@ -1,0 +1,3 @@
+This program is used to generate statistical data for a chosen molecule using DVMS, starting from a converged wave function tile.The
+The statistical data is based on 30 independent DVMS procedures, with 500 MC walkers after 1000 timesteps and 0.1 Angstron stepsize in DVMS setup.
+The file '2ndmoments_multiseed.cpp' is aimed in calculating the statistical characteristics and corresponding Cartesian second moments.
